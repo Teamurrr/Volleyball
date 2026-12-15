@@ -69,6 +69,7 @@ const Main = () => {
   const attendingPlayers = useMemo(
     () =>
       players.filter((player) => {
+        if (player.archived) return false;
         const attendance = normalizeAttendanceStatus(player.willCome);
         return attendance === "yes" || attendance === "maybe" || attendance === "prospect";
       }),

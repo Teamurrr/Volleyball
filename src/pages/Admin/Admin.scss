@@ -194,7 +194,7 @@
 
 .admin-player-filters {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(210px, auto) auto;
+  grid-template-columns: minmax(220px, 1fr) minmax(210px, auto) minmax(210px, auto) auto;
   align-items: end;
   gap: 12px;
   margin-bottom: 18px;
@@ -342,6 +342,46 @@
 .delete-player-button {
   background: #ef4444 !important;
   color: #fff !important;
+}
+
+.archive-player-button {
+  background: #334155 !important;
+  color: #e2e8f0 !important;
+}
+
+.archive-player-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.player-status-badge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(100, 116, 139, 0.25);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.admin-table tr.is-archived td {
+  opacity: 0.6;
+}
+
+.admin-table tr.is-archived td:last-child {
+  opacity: 1;
+}
+
+.admin-table tr.is-archived .table-photo {
+  filter: grayscale(1);
+}
+
+.attendance-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 @keyframes save-button-sheen {

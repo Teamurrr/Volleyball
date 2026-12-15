@@ -14,12 +14,18 @@ import {
   doc
 } from "firebase/firestore";
 import {
+  isPlayerArchived,
   normalizeAttendanceStatus,
   type AttendanceStatus,
   type Player
 } from "../../entities/player";
 import type { AttendanceReportPlayer } from "../../entities/attendanceReport";
-import { addPlayer, deletePlayer, updatePlayer } from "../../features/players/api";
+import {
+  addPlayer,
+  deletePlayer,
+  setPlayerArchived,
+  updatePlayer
+} from "../../features/players/api";
 import { usePlayers } from "../../features/players/hook";
 import { createAttendanceReport } from "../../features/reports/api";
 
@@ -50,6 +56,7 @@ const PLAYER_NAME_COLLATOR = new Intl.Collator("ru", {
 });
 
 type PlayerSortMode = "attendance" | "name-asc" | "name-desc";
+type PlayerScope = "active" | "all";
 const WEEKDAY_OPTIONS = [
   "Понедельник",
   "Вторник",
@@ -127,6 +134,8 @@ const Admin = () => {
   const [playerDrafts, setPlayerDrafts] = useState<Record<string, PlayerDraft>>({});
   const [playerSearch, setPlayerSearch] = useState("");
   const [playerSort, setPlayerSort] = useState<PlayerSortMode>("attendance");
+  const [playerScope, setPlayerScope] = useState<PlayerScope>("active");
+  const [archivingPlayerId, setArchivingPlayerId] = useState<string | null>(null);
   const pendingScrollRestoreRef = useRef<number | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
     // on narrow screens the panel overlays the table, so it starts hidden
@@ -162,9 +171,15 @@ const Admin = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isSidebarOpen]);
 
+  const activePlayers = useMemo(
+    () => players.filter((player) => !isPlayerArchived(player)),
+    [players]
+  );
+  const archivedPlayersCount = players.length - activePlayers.length;
+
   const sortedPlayers = useMemo(
     () =>
-      players
+      (playerScope === "active" ? activePlayers : players)
         .filter((player) => {
           const normalizedSearch = playerSearch.trim().toLocaleLowerCase("ru-RU");
           if (!normalizedSearch) return true;
@@ -176,6 +191,10 @@ const Admin = () => {
           return searchableText.includes(normalizedSearch);
         })
         .sort((a, b) => {
+          // в общем списке архивные игроки идут после активных
+          const archiveOrder = Number(isPlayerArchived(a)) - Number(isPlayerArchived(b));
+          if (archiveOrder !== 0) return archiveOrder;
+
           const leftName = playerDrafts[a.id]?.name ?? a.name;
           const rightName = playerDrafts[b.id]?.name ?? b.name;
           const nameComparison = PLAYER_NAME_COLLATOR.compare(leftName, rightName);
@@ -192,7 +211,7 @@ const Admin = () => {
 
           return getAttendancePriority(left) - getAttendancePriority(right) || nameComparison;
         }),
-    [playerDrafts, playerSearch, playerSort, players]
+    [activePlayers, playerDrafts, playerScope, playerSearch, playerSort, players]
   );
 
   const fetchPlaces = async () => {
@@ -470,7 +489,7 @@ const Admin = () => {
 
     try {
       await Promise.all(
-        players.map((player) =>
+        activePlayers.map((player) =>
           updatePlayer(player.id, {
             willCome: "no",
             paid: false
@@ -481,7 +500,7 @@ const Admin = () => {
       setPlayerDrafts((current) => {
         const next = { ...current };
 
-        players.forEach((player) => {
+        activePlayers.forEach((player) => {
           const draft = next[player.id];
           if (!draft) return;
 
@@ -499,6 +518,31 @@ const Admin = () => {
     }
   };
 
+  const togglePlayerArchive = async (player: Player) => {
+    const archived = !isPlayerArchived(player);
+
+    preserveScrollPosition();
+    setArchivingPlayerId(player.id);
+
+    try {
+      await setPlayerArchived(player.id, archived);
+
+      if (archived) {
+        setPlayerDrafts((current) => {
+          const draft = current[player.id];
+          if (!draft) return current;
+
+          return {
+            ...current,
+            [player.id]: { ...draft, willCome: "no", paid: false }
+          };
+        });
+      }
+    } finally {
+      setArchivingPlayerId(null);
+    }
+  };
+
   const removePlayer = async (playerId: string) => {
     await deletePlayer(playerId);
 
@@ -510,12 +554,12 @@ const Admin = () => {
   };
 
   const saveAttendanceReport = async () => {
-    if (players.length === 0) return;
+    if (activePlayers.length === 0) return;
 
     setIsSavingAttendanceReport(true);
 
     try {
-      const reportPlayers: AttendanceReportPlayer[] = players.map((player) => {
+      const reportPlayers: AttendanceReportPlayer[] = activePlayers.map((player) => {
         const draft = playerDrafts[player.id];
 
         return {
@@ -552,7 +596,7 @@ const Admin = () => {
             type="button"
             className="attendance-report-button"
             onClick={() => void saveAttendanceReport()}
-            disabled={isSavingAttendanceReport || players.length === 0}
+            disabled={isSavingAttendanceReport || activePlayers.length === 0}
           >
             {isSavingAttendanceReport ? "Сохраняем отчет..." : "Зафиксировать посещаемость"}
           </button>
@@ -579,7 +623,7 @@ const Admin = () => {
                 <h2>Все игроки</h2>
                 <p>
                   На главной показываются только игроки со статусом "Да", "Возможно" и
-                  "В перспективе"
+                  "В перспективе". Архивные игроки скрыты с главной и из составов.
                 </p>
               </div>
 
@@ -587,7 +631,9 @@ const Admin = () => {
                 <button
                   className="reset-all-button"
                   onClick={() => void resetAllPlayerStatuses()}
-                  disabled={isResettingAllPlayers || isSavingAllPlayers || players.length === 0}
+                  disabled={
+                    isResettingAllPlayers || isSavingAllPlayers || activePlayers.length === 0
+                  }
                 >
                   {isResettingAllPlayers ? "Сбрасываем..." : "Всем: не оплачено и не придет"}
                 </button>
@@ -614,6 +660,19 @@ const Admin = () => {
               </label>
 
               <label className="admin-player-sort">
+                <span className="admin-filter-label">Искать среди</span>
+                <select
+                  value={playerScope}
+                  onChange={(event) => setPlayerScope(event.target.value as PlayerScope)}
+                >
+                  <option value="active">Только активные</option>
+                  <option value="all">
+                    Все, включая архив{archivedPlayersCount > 0 ? ` (${archivedPlayersCount})` : ""}
+                  </option>
+                </select>
+              </label>
+
+              <label className="admin-player-sort">
                 <span className="admin-filter-label">Сортировка</span>
                 <select
                   value={playerSort}
@@ -628,7 +687,8 @@ const Admin = () => {
               </label>
 
               <p className="admin-filter-result">
-                Показано: {sortedPlayers.length} из {players.length}
+                Показано: {sortedPlayers.length} из{" "}
+                {playerScope === "active" ? activePlayers.length : players.length}
               </p>
             </div>
 
@@ -649,7 +709,10 @@ const Admin = () => {
                 <tbody>
                   {sortedPlayers.length > 0 ? (
                     sortedPlayers.map((player) => (
-                      <tr key={player.id}>
+                      <tr
+                        key={player.id}
+                        className={isPlayerArchived(player) ? "is-archived" : undefined}
+                      >
                         <td>
                           <div className="player-name-cell">
                             <img
@@ -665,6 +728,9 @@ const Admin = () => {
                                 updatePlayerDraft(player.id, "name", e.target.value)
                               }
                             />
+                            {isPlayerArchived(player) && (
+                              <span className="player-status-badge">inactive</span>
+                            )}
                           </div>
                         </td>
                         <td>
@@ -685,6 +751,7 @@ const Admin = () => {
                                   ? "is-active"
                                   : ""
                               }
+                              disabled={isPlayerArchived(player)}
                               onClick={() => {
                                 preserveScrollPosition();
                                 void setPlayerAttendance(player, "yes");
@@ -699,6 +766,7 @@ const Admin = () => {
                                   ? "is-active"
                                   : ""
                               }
+                              disabled={isPlayerArchived(player)}
                               onClick={() => {
                                 preserveScrollPosition();
                                 void setPlayerAttendance(player, "maybe");
@@ -713,6 +781,7 @@ const Admin = () => {
                                   ? "is-active"
                                   : ""
                               }
+                              disabled={isPlayerArchived(player)}
                               onClick={() => {
                                 preserveScrollPosition();
                                 void setPlayerAttendance(player, "prospect");
@@ -727,6 +796,7 @@ const Admin = () => {
                                   ? "is-active"
                                   : ""
                               }
+                              disabled={isPlayerArchived(player)}
                               onClick={() => {
                                 preserveScrollPosition();
                                 void setPlayerAttendance(player, "no");
@@ -788,6 +858,13 @@ const Admin = () => {
                               onClick={() => void savePlayer(player.id)}
                             >
                               Сохранить
+                            </button>
+                            <button
+                              className="archive-player-button"
+                              onClick={() => void togglePlayerArchive(player)}
+                              disabled={archivingPlayerId === player.id}
+                            >
+                              {isPlayerArchived(player) ? "Вернуть из архива" : "В архив"}
                             </button>
                             <button
                               className="delete-player-button"

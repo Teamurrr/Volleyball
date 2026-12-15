@@ -89,6 +89,7 @@ export const useLineupState = () => {
     () =>
       [...players]
         .filter((player) => {
+          if (player.archived) return false;
           const status = normalizeAttendanceStatus(player.willCome);
           return status === "yes" || status === "maybe";
         })

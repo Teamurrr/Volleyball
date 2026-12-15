@@ -23,6 +23,7 @@ export const subscribePlayers = (
           id: currentDoc.id,
           ...value,
           position: typeof value.position === "string" ? value.position : "",
+          archived: value.archived === true,
           willCome: normalizeAttendanceStatus(
             value.willCome as Player["willCome"] | boolean | undefined
           )
@@ -43,6 +44,14 @@ export const addPlayer = async (player: Omit<Player, "id">) => {
 
 export const updatePlayer = async (id: string, data: Partial<Player>) => {
   await updateDoc(doc(db, "players", id), data);
+};
+
+// архивный игрок не участвует в играх: сбрасываем статус и оплату
+export const setPlayerArchived = async (id: string, archived: boolean) => {
+  await updateDoc(
+    doc(db, "players", id),
+    archived ? { archived: true, willCome: "no", paid: false } : { archived: false }
+  );
 };
 
 export const deletePlayer = async (id: string) => {

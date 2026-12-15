@@ -9,7 +9,11 @@ export type Player = {
   paid: boolean;
   photo: string;
   rating?: number;
+  archived?: boolean;
 };
+
+export const isPlayerArchived = (player: Pick<Player, "archived">) =>
+  player.archived === true;
 
 export const normalizeAttendanceStatus = (
   value: AttendanceStatus | boolean | undefined
